@@ -38,6 +38,7 @@ export class AuthController {
   }
 
   @Post('tenant')
+  @Public()
   async createTenant(
     @Headers('admin_key') adminKey: string | undefined,
     @Body() body: CreateTenantBody,

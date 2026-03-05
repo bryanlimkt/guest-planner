@@ -86,7 +86,7 @@ describe('Guest endpoints (e2e)', () => {
   });
 
   afterAll(async () => {
-    await cleanupTenantGuests();
+    await cleanupTenantData();
     await app.close();
   });
 
@@ -213,6 +213,18 @@ describe('Guest endpoints (e2e)', () => {
       .eq('tenant_id', TEST_TENANT_ID);
     if (deleteGuestsError) {
       throw new Error(`Failed to clean test guests: ${deleteGuestsError.message}`);
+    }
+  }
+
+  async function cleanupTenantData() {
+    await cleanupTenantGuests();
+
+    const { error: deleteTenantError } = await supabaseAdmin
+      .from('tenants')
+      .delete()
+      .eq('id', TEST_TENANT_ID);
+    if (deleteTenantError) {
+      throw new Error(`Failed to clean test tenant: ${deleteTenantError.message}`);
     }
   }
 });
