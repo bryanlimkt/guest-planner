@@ -15,9 +15,9 @@ export class SupabaseAuthStrategy extends PassportStrategy(
     });
   }
 
-  async validate(tenantId: string, password: string) {
+  async validate(tenantIdentifier: string, password: string) {
     const tenant = await this.authService.validateTenantCredentials(
-      tenantId,
+      tenantIdentifier,
       password,
     );
 

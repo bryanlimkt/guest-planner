@@ -1,4 +1,151 @@
-import { Injectable } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  InternalServerErrorException,
+  NotFoundException,
+} from '@nestjs/common';
+import { createClient, SupabaseClient } from '@supabase/supabase-js';
+import { validate } from 'uuid';
+import { FamilySide } from './guest.entity';
+import { IGuest } from './guest.interface';
 
 @Injectable()
-export class GuestService {}
+export class GuestService {
+  private readonly supabaseClient: SupabaseClient | null;
+
+  constructor() {
+    const supabaseUrl = process.env.SUPABASE_URL;
+    const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+
+    this.supabaseClient =
+      supabaseUrl && supabaseKey ? createClient(supabaseUrl, supabaseKey) : null;
+  }
+
+  async getGuests(
+    tenantId: string,
+    filters: {
+      name?: string;
+      additionalPaxOfGuestUuid?: string;
+      tableNumber?: string;
+      familySide?: FamilySide | string;
+    },
+  ) {
+    if (!this.supabaseClient) {
+      throw new InternalServerErrorException('Supabase client is not configured');
+    }
+
+    let query = this.supabaseClient.from('guests').select('*').eq('tenant_id', tenantId);
+
+    const normalizedName = filters.name?.trim();
+    if (normalizedName) {
+      query = query.ilike('name', `%${normalizedName}%`);
+    }
+
+    const additionalPaxOfGuestUuid = filters.additionalPaxOfGuestUuid?.trim();
+    if (additionalPaxOfGuestUuid) {
+      if (!validate(additionalPaxOfGuestUuid)) {
+        throw new BadRequestException('additionalPaxOfGuestUuid must be a valid UUID');
+      }
+      query = query.eq('additional_pax_of', additionalPaxOfGuestUuid);
+    }
+
+    const tableNumberInput = filters.tableNumber?.trim();
+    if (tableNumberInput) {
+      const parsedTableNumber = Number.parseInt(tableNumberInput, 10);
+      if (!Number.isInteger(parsedTableNumber)) {
+        throw new BadRequestException('tableNumber must be a valid integer');
+      }
+      query = query.eq('table_number', parsedTableNumber);
+    }
+
+    const normalizedFamilySide = this.normalizeFamilySide(filters.familySide);
+    if (normalizedFamilySide) {
+      query = query.eq('family_side', normalizedFamilySide);
+    }
+
+    const { data, error } = await query.order('table_number', { ascending: true }).order('name', {
+      ascending: true,
+    });
+
+    if (error) {
+      throw new InternalServerErrorException('Failed to fetch guests');
+    }
+
+    return (data ?? []) as IGuest[];
+  }
+
+  async updateGuest(
+    tenantId: string,
+    guestId: string,
+    updates: {
+      tableNumber?: number | string;
+      isPresent?: boolean;
+    },
+  ) {
+    if (!this.supabaseClient) {
+      throw new InternalServerErrorException('Supabase client is not configured');
+    }
+
+    if (!validate(guestId)) {
+      throw new BadRequestException('guestId must be a valid UUID');
+    }
+
+    const payload: Record<string, number | boolean> = {};
+
+    if (updates.tableNumber !== undefined) {
+      const parsedTableNumber =
+        typeof updates.tableNumber === 'string'
+          ? Number.parseInt(updates.tableNumber.trim(), 10)
+          : updates.tableNumber;
+
+      if (!Number.isInteger(parsedTableNumber)) {
+        throw new BadRequestException('tableNumber must be a valid integer');
+      }
+
+      payload.table_number = parsedTableNumber;
+    }
+
+    if (updates.isPresent !== undefined) {
+      if (typeof updates.isPresent !== 'boolean') {
+        throw new BadRequestException('isPresent must be a boolean');
+      }
+      payload.is_present = updates.isPresent;
+    }
+
+    if (Object.keys(payload).length === 0) {
+      throw new BadRequestException('Provide tableNumber and/or isPresent to update');
+    }
+
+    const { data, error } = await this.supabaseClient
+      .from('guests')
+      .update(payload)
+      .eq('id', guestId)
+      .eq('tenant_id', tenantId)
+      .select('*')
+      .limit(1)
+      .maybeSingle<IGuest>();
+
+    if (error) {
+      throw new InternalServerErrorException('Failed to update guest');
+    }
+
+    if (!data) {
+      throw new NotFoundException('Guest not found');
+    }
+
+    return data;
+  }
+
+  private normalizeFamilySide(familySide?: FamilySide | string) {
+    if (!familySide) {
+      return undefined;
+    }
+
+    const normalized = familySide.toString().trim().toUpperCase();
+    if (normalized === FamilySide.BRIDE || normalized === FamilySide.GROOM) {
+      return normalized;
+    }
+
+    throw new BadRequestException('familySide must be BRIDE or GROOM');
+  }
+}

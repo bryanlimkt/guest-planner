@@ -52,4 +52,7 @@ export class GuestEntity {
 
   @Column({ type: 'enum', enum: FamilySide, name: 'family_side' })
   familySide: FamilySide;
+
+  @Column({ type: 'text', nullable: true })
+  comments: string | null;
 }

@@ -20,7 +20,6 @@ type AuthenticatedRequest = Request & {
 };
 
 type CreateTenantBody = {
-  tenantId: string;
   password: string;
 };
 
@@ -48,6 +47,6 @@ export class AuthController {
       throw new UnauthorizedException('Invalid ADMIN_KEY');
     }
 
-    return this.authService.createTenant(body.tenantId, body.password);
+    return this.authService.createTenant(body.password);
   }
 }

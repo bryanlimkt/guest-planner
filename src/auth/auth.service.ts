@@ -1,13 +1,14 @@
 import {
   BadRequestException,
-  ConflictException,
   Injectable,
   InternalServerErrorException,
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import { compare, hash } from 'bcryptjs';
-import { TenantRecord } from '../tenant/tenant-record.interface';
+import { generate } from 'random-words';
+import { validate } from 'uuid';
+import { ITenant } from '../tenant/tenant.interface';
 
 @Injectable()
 export class AuthService {
@@ -21,17 +22,22 @@ export class AuthService {
       supabaseUrl && supabaseKey ? createClient(supabaseUrl, supabaseKey) : null;
   }
 
-  async validateTenantCredentials(tenantId: string, password: string) {
+  async validateTenantCredentials(tenantIdentifier: string, password: string) {
     if (!this.supabaseClient) {
       return null;
     }
 
-    const { data, error } = await this.supabaseClient
+    const normalizedIdentifier = tenantIdentifier.trim();
+    const tenantsQuery = this.supabaseClient
       .from('tenants')
-      .select('id,password_hash')
-      .eq('id', tenantId)
-      .limit(1)
-      .maybeSingle<TenantRecord>();
+      .select('id,password_hash,easy_identifier')
+      .limit(1);
+
+    const { data, error } = validate(normalizedIdentifier)
+      ? await tenantsQuery.eq('id', normalizedIdentifier).maybeSingle<ITenant>()
+      : await tenantsQuery
+          .eq('easy_identifier', normalizedIdentifier.toLowerCase())
+          .maybeSingle<ITenant>();
 
     if (error || !data || !data.password_hash) {
       return null;
@@ -54,34 +60,58 @@ export class AuthService {
     };
   }
 
-  async createTenant(tenantId: string, password: string) {
+  async createTenant(password: string) {
     if (!this.supabaseClient) {
       throw new InternalServerErrorException('Supabase client is not configured');
     }
 
-    if (!tenantId || !password) {
-      throw new BadRequestException('tenantId and password are required');
+    if (!password) {
+      throw new BadRequestException('password is required');
     }
 
     const passwordHash = await hash(password, 10);
-    const { data, error } = await this.supabaseClient
-      .from('tenants')
-      .insert({
-        id: tenantId,
-        password_hash: passwordHash,
-      })
-      .select('id')
-      .limit(1)
-      .maybeSingle<{ id: string }>();
 
-    if (error?.code === '23505') {
-      throw new ConflictException('Tenant already exists');
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      const easyIdentifier = this.generateEasyIdentifier();
+      const { data, error } = await this.supabaseClient
+        .from('tenants')
+        .insert({
+          password_hash: passwordHash,
+          easy_identifier: easyIdentifier,
+        })
+        .select('id,easy_identifier')
+        .limit(1)
+        .maybeSingle<Pick<ITenant, 'id' | 'easy_identifier'>>();
+
+      if (this.isDuplicateEasyIdentifierError(error)) {
+        continue;
+      }
+
+      if (error || !data) {
+        throw new InternalServerErrorException('Failed to create tenant');
+      }
+
+      return {
+        tenantId: data.id,
+        easyIdentifier: data.easy_identifier,
+      };
     }
 
-    if (error || !data) {
-      throw new InternalServerErrorException('Failed to create tenant');
-    }
+    throw new InternalServerErrorException('Failed to generate unique easy identifier');
+  }
 
-    return { tenantId: data.id };
+  private generateEasyIdentifier() {
+    return generate({
+      exactly: 2,
+      join: '-',
+      formatter: (word) => word.toLowerCase(),
+    });
+  }
+
+  private isDuplicateEasyIdentifierError(error: { code?: string; details?: string } | null) {
+    return (
+      error?.code === '23505' &&
+      (error.details ?? '').toLowerCase().includes('(easy_identifier)')
+    );
   }
 }
