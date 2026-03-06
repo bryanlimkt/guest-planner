@@ -14,7 +14,7 @@ type UpdateGuestBody = {
   isPresent?: boolean;
 };
 
-@Controller('guest')
+@Controller('guests')
 export class GuestController {
   constructor(private readonly guestService: GuestService) {}
 
@@ -26,12 +26,14 @@ export class GuestController {
     @Query('additionalPaxOfGuestUuid') additionalPaxOfGuestUuid?: string,
     @Query('tableNumber') tableNumber?: string,
     @Query('familySide') familySide?: FamilySide | string,
+    @Query('isPresent') isPresent?: string,
   ) {
     return this.guestService.getGuests(req.user.tenantId, {
       name: name ?? guestName,
       additionalPaxOfGuestUuid,
       tableNumber,
       familySide,
+      isPresent,
     });
   }
 

@@ -2,16 +2,13 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { INestApplication } from '@nestjs/common';
 import * as request from 'supertest';
 import { AppModule } from './../src/app.module';
-import { createTestJwt } from './helpers/test-jwt.helper';
+import { createTestJwt } from './helpers/test.helper';
 
 describe('AppController (e2e)', () => {
   let app: INestApplication;
   let authToken: string;
-  const TEST_JWT_SECRET = 'test-jwt-secret';
 
   beforeEach(async () => {
-    process.env.JWT_SECRET = TEST_JWT_SECRET;
-
     const moduleFixture: TestingModule = await Test.createTestingModule({
       imports: [AppModule],
     }).compile();

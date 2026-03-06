@@ -28,6 +28,7 @@ export class GuestService {
       additionalPaxOfGuestUuid?: string;
       tableNumber?: string;
       familySide?: FamilySide | string;
+      isPresent?: string;
     },
   ) {
     if (!this.supabaseClient) {
@@ -61,6 +62,11 @@ export class GuestService {
     const normalizedFamilySide = this.normalizeFamilySide(filters.familySide);
     if (normalizedFamilySide) {
       query = query.eq('family_side', normalizedFamilySide);
+    }
+
+    const normalizedIsPresent = this.normalizeIsPresent(filters.isPresent);
+    if (normalizedIsPresent !== undefined) {
+      query = query.eq('is_present', normalizedIsPresent);
     }
 
     const { data, error } = await query.order('table_number', { ascending: true }).order('name', {
@@ -147,5 +153,22 @@ export class GuestService {
     }
 
     throw new BadRequestException('familySide must be BRIDE or GROOM');
+  }
+
+  private normalizeIsPresent(isPresent?: string) {
+    if (isPresent === undefined) {
+      return undefined;
+    }
+
+    const normalized = isPresent.toString().trim().toLowerCase();
+    if (normalized === 'true') {
+      return true;
+    }
+
+    if (normalized === 'false') {
+      return false;
+    }
+
+    throw new BadRequestException('isPresent must be true or false');
   }
 }

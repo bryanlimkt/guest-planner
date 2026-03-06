@@ -1,10 +1,15 @@
 import { INestApplication } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
-import { createClient, SupabaseClient } from '@supabase/supabase-js';
+import { SupabaseClient } from '@supabase/supabase-js';
 import * as request from 'supertest';
 import { AppModule } from '../src/app.module';
 import { IGuest } from '../src/guest/guest.interface';
-import { createTestJwt } from './helpers/test-jwt.helper';
+import {
+  cleanupTenantData,
+  createTestJwt,
+  createSupabaseAdminClient,
+  resetTenantData,
+} from './helpers/test.helper';
 
 // guests.tenant_id is a UUID in the current schema, so the e2e tenant id must be UUID format.
 const TEST_TENANT_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1';
@@ -13,8 +18,6 @@ const GUEST_IDS = {
   bob: '22222222-2222-4222-8222-222222222222',
   charlie: '33333333-3333-4333-8333-333333333333',
 };
-const TEST_JWT_SECRET = 'test-jwt-secret';
-
 describe('Guest endpoints (e2e)', () => {
   let app: INestApplication;
   let authToken: string;
@@ -60,16 +63,7 @@ describe('Guest endpoints (e2e)', () => {
   ];
 
   beforeAll(async () => {
-    process.env.JWT_SECRET = TEST_JWT_SECRET;
-
-    const supabaseUrl = process.env.SUPABASE_URL;
-    const supabaseServiceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
-
-    if (!supabaseUrl || !supabaseServiceRoleKey) {
-      throw new Error('SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are required for e2e tests');
-    }
-
-    supabaseAdmin = createClient(supabaseUrl, supabaseServiceRoleKey);
+    supabaseAdmin = createSupabaseAdminClient();
 
     const moduleFixture: TestingModule = await Test.createTestingModule({
       imports: [AppModule],
@@ -82,17 +76,22 @@ describe('Guest endpoints (e2e)', () => {
   });
 
   beforeEach(async () => {
-    await resetTenantData();
+    await resetTenantData({
+      supabaseAdmin,
+      tenantId: TEST_TENANT_ID,
+      easyIdentifier: 'test-tenant-1',
+      initialGuests,
+    });
   });
 
   afterAll(async () => {
-    await cleanupTenantData();
+    await cleanupTenantData(supabaseAdmin, TEST_TENANT_ID);
     await app.close();
   });
 
-  it('GET /guest filters by name, additional pax guest uuid, table number, and family side', async () => {
+  it('GET /guests filters by name, additional pax guest uuid, table number, family side, and isPresent', async () => {
     const byName = await request(app.getHttpServer())
-      .get('/guest')
+      .get('/guests')
       .set('Authorization', `Bearer ${authToken}`)
       .query({ name: 'alice' })
       .expect(200);
@@ -100,7 +99,7 @@ describe('Guest endpoints (e2e)', () => {
     expect(byName.body[0].id).toBe(GUEST_IDS.alice);
 
     const byAdditionalPax = await request(app.getHttpServer())
-      .get('/guest')
+      .get('/guests')
       .set('Authorization', `Bearer ${authToken}`)
       .query({ additionalPaxOfGuestUuid: GUEST_IDS.alice })
       .expect(200);
@@ -108,7 +107,7 @@ describe('Guest endpoints (e2e)', () => {
     expect(byAdditionalPax.body[0].id).toBe(GUEST_IDS.charlie);
 
     const byTable = await request(app.getHttpServer())
-      .get('/guest')
+      .get('/guests')
       .set('Authorization', `Bearer ${authToken}`)
       .query({ tableNumber: '2' })
       .expect(200);
@@ -116,7 +115,7 @@ describe('Guest endpoints (e2e)', () => {
     expect(byTable.body[0].id).toBe(GUEST_IDS.bob);
 
     const byFamilySide = await request(app.getHttpServer())
-      .get('/guest')
+      .get('/guests')
       .set('Authorization', `Bearer ${authToken}`)
       .query({ familySide: 'bride' })
       .expect(200);
@@ -127,17 +126,60 @@ describe('Guest endpoints (e2e)', () => {
     ]);
 
     const byFamilySideAndName = await request(app.getHttpServer())
-      .get('/guest')
+      .get('/guests')
       .set('Authorization', `Bearer ${authToken}`)
       .query({ familySide: 'bride', name: 'charlie' })
       .expect(200);
     expect(byFamilySideAndName.body).toHaveLength(1);
     expect(byFamilySideAndName.body[0].id).toBe(GUEST_IDS.charlie);
+
+    await request(app.getHttpServer())
+      .put(`/guests/${GUEST_IDS.alice}`)
+      .set('Authorization', `Bearer ${authToken}`)
+      .send({ isPresent: true })
+      .expect(200);
+
+    const byIsPresent = await request(app.getHttpServer())
+      .get('/guests')
+      .set('Authorization', `Bearer ${authToken}`)
+      .query({ isPresent: 'true' })
+      .expect(200);
+    expect(byIsPresent.body).toHaveLength(1);
+    expect(byIsPresent.body[0].id).toBe(GUEST_IDS.alice);
   });
 
-  it('PUT /guest/:guestId updates isPresent', async () => {
+  it('GET /guests filters by isPresent', async () => {
+    await request(app.getHttpServer())
+      .put(`/guests/${GUEST_IDS.alice}`)
+      .set('Authorization', `Bearer ${authToken}`)
+      .send({ isPresent: true })
+      .expect(200);
+
+    const presentGuests = await request(app.getHttpServer())
+      .get('/guests')
+      .set('Authorization', `Bearer ${authToken}`)
+      .query({ isPresent: 'true' })
+      .expect(200);
+    expect(presentGuests.body).toHaveLength(1);
+    expect(presentGuests.body[0].id).toBe(GUEST_IDS.alice);
+    expect(presentGuests.body[0].is_present).toBe(true);
+
+    const absentGuests = await request(app.getHttpServer())
+      .get('/guests')
+      .set('Authorization', `Bearer ${authToken}`)
+      .query({ isPresent: 'false' })
+      .expect(200);
+    expect(absentGuests.body).toHaveLength(2);
+    expect(absentGuests.body.map((guest: IGuest) => guest.id)).toEqual([
+      GUEST_IDS.charlie,
+      GUEST_IDS.bob,
+    ]);
+    expect(absentGuests.body.every((guest: IGuest) => guest.is_present === false)).toBe(true);
+  });
+
+  it('PUT /guests/:guestId updates isPresent', async () => {
     const response = await request(app.getHttpServer())
-      .put(`/guest/${GUEST_IDS.alice}`)
+      .put(`/guests/${GUEST_IDS.alice}`)
       .set('Authorization', `Bearer ${authToken}`)
       .send({ isPresent: true })
       .expect(200);
@@ -146,7 +188,7 @@ describe('Guest endpoints (e2e)', () => {
     expect(response.body.is_present).toBe(true);
 
     const getAfterUpdate = await request(app.getHttpServer())
-      .get('/guest')
+      .get('/guests')
       .set('Authorization', `Bearer ${authToken}`)
       .query({ name: 'alice' })
       .expect(200);
@@ -156,9 +198,9 @@ describe('Guest endpoints (e2e)', () => {
     expect(getAfterUpdate.body[0].is_present).toBe(true);
   });
 
-  it('PUT /guest/:guestId updates table number', async () => {
+  it('PUT /guests/:guestId updates table number', async () => {
     const response = await request(app.getHttpServer())
-      .put(`/guest/${GUEST_IDS.bob}`)
+      .put(`/guests/${GUEST_IDS.bob}`)
       .set('Authorization', `Bearer ${authToken}`)
       .send({ tableNumber: 7 })
       .expect(200);
@@ -167,7 +209,7 @@ describe('Guest endpoints (e2e)', () => {
     expect(response.body.table_number).toBe(7);
 
     const getAfterUpdate = await request(app.getHttpServer())
-      .get('/guest')
+      .get('/guests')
       .set('Authorization', `Bearer ${authToken}`)
       .query({ name: 'bob' })
       .expect(200);
@@ -177,54 +219,4 @@ describe('Guest endpoints (e2e)', () => {
     expect(getAfterUpdate.body[0].table_number).toBe(7);
   });
 
-  async function resetTenantData() {
-    const { error: tenantError } = await supabaseAdmin.from('tenants').upsert(
-      {
-        id: TEST_TENANT_ID,
-        password_hash: null,
-        easy_identifier: 'test-tenant-1',
-      },
-      { onConflict: 'id' },
-    );
-    if (tenantError) {
-      throw new Error(`Failed to upsert test tenant: ${tenantError.message}`);
-    }
-
-    await cleanupTenantGuests();
-
-    const { error: insertGuestsError } = await supabaseAdmin.from('guests').insert(initialGuests);
-    if (insertGuestsError) {
-      throw new Error(`Failed to seed guests: ${insertGuestsError.message}`);
-    }
-  }
-
-  async function cleanupTenantGuests() {
-    const { error: clearPaxError } = await supabaseAdmin
-      .from('guests')
-      .update({ additional_pax_of: null })
-      .eq('tenant_id', TEST_TENANT_ID);
-    if (clearPaxError) {
-      throw new Error(`Failed to clear additional pax links: ${clearPaxError.message}`);
-    }
-
-    const { error: deleteGuestsError } = await supabaseAdmin
-      .from('guests')
-      .delete()
-      .eq('tenant_id', TEST_TENANT_ID);
-    if (deleteGuestsError) {
-      throw new Error(`Failed to clean test guests: ${deleteGuestsError.message}`);
-    }
-  }
-
-  async function cleanupTenantData() {
-    await cleanupTenantGuests();
-
-    const { error: deleteTenantError } = await supabaseAdmin
-      .from('tenants')
-      .delete()
-      .eq('id', TEST_TENANT_ID);
-    if (deleteTenantError) {
-      throw new Error(`Failed to clean test tenant: ${deleteTenantError.message}`);
-    }
-  }
 });
