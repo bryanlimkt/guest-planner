@@ -219,4 +219,32 @@ describe('Guest endpoints (e2e)', () => {
     expect(getAfterUpdate.body[0].table_number).toBe(7);
   });
 
+  it('GET /guests/stats returns arrived and total counts by side and total', async () => {
+    await request(app.getHttpServer())
+      .put(`/guests/${GUEST_IDS.alice}`)
+      .set('Authorization', `Bearer ${authToken}`)
+      .send({ isPresent: true })
+      .expect(200);
+
+    const response = await request(app.getHttpServer())
+      .get('/guests/stats')
+      .set('Authorization', `Bearer ${authToken}`)
+      .expect(200);
+
+    expect(response.body).toEqual({
+      BRIDE: {
+        arrived: 1,
+        total: 2,
+      },
+      GROOM: {
+        arrived: 0,
+        total: 1,
+      },
+      TOTAL: {
+        arrived: 1,
+        total: 3,
+      },
+    });
+  });
+
 });

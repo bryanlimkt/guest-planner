@@ -9,6 +9,21 @@ import { validate } from 'uuid';
 import { FamilySide } from './guest.entity';
 import { IGuest } from './guest.interface';
 
+type GuestStats = {
+  BRIDE: {
+    arrived: number;
+    total: number;
+  };
+  GROOM: {
+    arrived: number;
+    total: number;
+  };
+  TOTAL: {
+    arrived: number;
+    total: number;
+  };
+};
+
 @Injectable()
 export class GuestService {
   private readonly supabaseClient: SupabaseClient | null;
@@ -78,6 +93,44 @@ export class GuestService {
     }
 
     return (data ?? []) as IGuest[];
+  }
+
+  async getGuestStats(tenantId: string): Promise<GuestStats> {
+    if (!this.supabaseClient) {
+      throw new InternalServerErrorException('Supabase client is not configured');
+    }
+
+    const { data, error } = await this.supabaseClient
+      .from('guests')
+      .select('family_side,is_present')
+      .eq('tenant_id', tenantId);
+
+    if (error) {
+      throw new InternalServerErrorException('Failed to fetch guest stats');
+    }
+
+    const guests = (data ?? []) as Array<Pick<IGuest, 'family_side' | 'is_present'>>;
+    const stats: GuestStats = {
+      BRIDE: { arrived: 0, total: 0 },
+      GROOM: { arrived: 0, total: 0 },
+      TOTAL: { arrived: 0, total: 0 },
+    };
+
+    guests.forEach((guest) => {
+      if (guest.family_side === FamilySide.BRIDE || guest.family_side === FamilySide.GROOM) {
+        stats[guest.family_side].total += 1;
+        if (guest.is_present) {
+          stats[guest.family_side].arrived += 1;
+        }
+      }
+
+      stats.TOTAL.total += 1;
+      if (guest.is_present) {
+        stats.TOTAL.arrived += 1;
+      }
+    });
+
+    return stats;
   }
 
   async updateGuest(

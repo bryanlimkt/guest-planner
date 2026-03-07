@@ -18,6 +18,11 @@ type UpdateGuestBody = {
 export class GuestController {
   constructor(private readonly guestService: GuestService) {}
 
+  @Get('stats')
+  getGuestStats(@Req() req: AuthenticatedRequest) {
+    return this.guestService.getGuestStats(req.user.tenantId);
+  }
+
   @Get()
   getGuests(
     @Req() req: AuthenticatedRequest,
