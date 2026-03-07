@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Put, Query, Req } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Put, Query, Req } from '@nestjs/common';
 import { Request } from 'express';
 import { FamilySide } from './guest.entity';
 import { GuestService } from './guest.service';
@@ -52,5 +52,10 @@ export class GuestController {
       tableNumber: body.tableNumber,
       isPresent: body.isPresent,
     });
+  }
+
+  @Delete()
+  deleteGuests(@Req() req: AuthenticatedRequest) {
+    return this.guestService.deleteGuests(req.user.tenantId);
   }
 }

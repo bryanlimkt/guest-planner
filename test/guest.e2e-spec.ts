@@ -9,6 +9,7 @@ import {
   createTestJwt,
   createSupabaseAdminClient,
   resetTenantData,
+  upsertTestTenant,
 } from './helpers/test.helper';
 
 // guests.tenant_id is a UUID in the current schema, so the e2e tenant id must be UUID format.
@@ -18,6 +19,9 @@ const GUEST_IDS = {
   bob: '22222222-2222-4222-8222-222222222222',
   charlie: '33333333-3333-4333-8333-333333333333',
 };
+const OTHER_TENANT_ID = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1';
+const OTHER_TENANT_GUEST_ID = '44444444-4444-4444-8444-444444444444';
+const MISSING_TENANT_ID = 'cccccccc-cccc-4ccc-8ccc-ccccccccccc1';
 describe('Guest endpoints (e2e)', () => {
   let app: INestApplication;
   let authToken: string;
@@ -76,6 +80,8 @@ describe('Guest endpoints (e2e)', () => {
   });
 
   beforeEach(async () => {
+    await cleanupTenantData(supabaseAdmin, OTHER_TENANT_ID);
+
     await resetTenantData({
       supabaseAdmin,
       tenantId: TEST_TENANT_ID,
@@ -86,6 +92,7 @@ describe('Guest endpoints (e2e)', () => {
 
   afterAll(async () => {
     await cleanupTenantData(supabaseAdmin, TEST_TENANT_ID);
+    await cleanupTenantData(supabaseAdmin, OTHER_TENANT_ID);
     await app.close();
   });
 
@@ -245,6 +252,59 @@ describe('Guest endpoints (e2e)', () => {
         total: 3,
       },
     });
+  });
+
+  it('DELETE /guests deletes only guests for authenticated tenant', async () => {
+    await upsertTestTenant(supabaseAdmin, OTHER_TENANT_ID, 'other-tenant-1');
+
+    const { error: insertOtherGuestError } = await supabaseAdmin.from('guests').insert({
+      id: OTHER_TENANT_GUEST_ID,
+      name: 'Other Tenant Guest',
+      table_number: 9,
+      tenant_id: OTHER_TENANT_ID,
+      additional_pax_of: null,
+      is_present: false,
+      is_primary_guest: true,
+      parking_coupon: 0,
+      family_side: 'GROOM',
+      comments: null,
+    });
+    if (insertOtherGuestError) {
+      throw new Error(`Failed to seed other tenant guest: ${insertOtherGuestError.message}`);
+    }
+
+    const deleteResponse = await request(app.getHttpServer())
+      .delete('/guests')
+      .set('Authorization', `Bearer ${authToken}`)
+      .expect(200);
+
+    expect(deleteResponse.body).toEqual({ deleted: 3 });
+
+    const thisTenantGuests = await request(app.getHttpServer())
+      .get('/guests')
+      .set('Authorization', `Bearer ${authToken}`)
+      .expect(200);
+    expect(thisTenantGuests.body).toHaveLength(0);
+
+    const { data: otherTenantGuests, error: otherTenantGuestsError } = await supabaseAdmin
+      .from('guests')
+      .select('id')
+      .eq('tenant_id', OTHER_TENANT_ID);
+    if (otherTenantGuestsError) {
+      throw new Error(`Failed to fetch other tenant guests: ${otherTenantGuestsError.message}`);
+    }
+
+    expect(otherTenantGuests).toHaveLength(1);
+    expect(otherTenantGuests?.[0].id).toBe(OTHER_TENANT_GUEST_ID);
+  });
+
+  it('fails fast when tenant does not exist in tenants table', async () => {
+    const missingTenantToken = createTestJwt(MISSING_TENANT_ID);
+
+    await request(app.getHttpServer())
+      .get('/guests')
+      .set('Authorization', `Bearer ${missingTenantToken}`)
+      .expect(404);
   });
 
 });

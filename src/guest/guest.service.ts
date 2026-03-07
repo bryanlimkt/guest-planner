@@ -49,8 +49,9 @@ export class GuestService {
     if (!this.supabaseClient) {
       throw new InternalServerErrorException('Supabase client is not configured');
     }
+    const normalizedTenantId = await this.validateTenantId(tenantId);
 
-    let query = this.supabaseClient.from('guests').select('*').eq('tenant_id', tenantId);
+    let query = this.supabaseClient.from('guests').select('*').eq('tenant_id', normalizedTenantId);
 
     const normalizedName = filters.name?.trim();
     if (normalizedName) {
@@ -99,11 +100,12 @@ export class GuestService {
     if (!this.supabaseClient) {
       throw new InternalServerErrorException('Supabase client is not configured');
     }
+    const normalizedTenantId = await this.validateTenantId(tenantId);
 
     const { data, error } = await this.supabaseClient
       .from('guests')
       .select('family_side,is_present')
-      .eq('tenant_id', tenantId);
+      .eq('tenant_id', normalizedTenantId);
 
     if (error) {
       throw new InternalServerErrorException('Failed to fetch guest stats');
@@ -144,6 +146,7 @@ export class GuestService {
     if (!this.supabaseClient) {
       throw new InternalServerErrorException('Supabase client is not configured');
     }
+    const normalizedTenantId = await this.validateTenantId(tenantId);
 
     if (!validate(guestId)) {
       throw new BadRequestException('guestId must be a valid UUID');
@@ -179,7 +182,7 @@ export class GuestService {
       .from('guests')
       .update(payload)
       .eq('id', guestId)
-      .eq('tenant_id', tenantId)
+      .eq('tenant_id', normalizedTenantId)
       .select('*')
       .limit(1)
       .maybeSingle<IGuest>();
@@ -193,6 +196,27 @@ export class GuestService {
     }
 
     return data;
+  }
+
+  async deleteGuests(tenantId: string) {
+    if (!this.supabaseClient) {
+      throw new InternalServerErrorException('Supabase client is not configured');
+    }
+    const normalizedTenantId = await this.validateTenantId(tenantId);
+
+    const { data, error } = await this.supabaseClient
+      .from('guests')
+      .delete()
+      .eq('tenant_id', normalizedTenantId)
+      .select('id');
+
+    if (error) {
+      throw new InternalServerErrorException('Failed to delete guests');
+    }
+
+    return {
+      deleted: data?.length ?? 0,
+    };
   }
 
   private normalizeFamilySide(familySide?: FamilySide | string) {
@@ -223,5 +247,33 @@ export class GuestService {
     }
 
     throw new BadRequestException('isPresent must be true or false');
+  }
+
+  private async validateTenantId(tenantId: string) {
+    const normalizedTenantId = tenantId?.trim();
+    if (!normalizedTenantId) {
+      throw new BadRequestException('tenant_id is required');
+    }
+
+    if (!validate(normalizedTenantId)) {
+      throw new BadRequestException('tenant_id must be a valid UUID');
+    }
+
+    const { data, error } = await this.supabaseClient!
+      .from('tenants')
+      .select('id')
+      .eq('id', normalizedTenantId)
+      .limit(1)
+      .maybeSingle<{ id: string }>();
+
+    if (error) {
+      throw new InternalServerErrorException('Failed to validate tenant');
+    }
+
+    if (!data) {
+      throw new NotFoundException('Tenant not found');
+    }
+
+    return normalizedTenantId;
   }
 }
